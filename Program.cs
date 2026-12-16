@@ -20,6 +20,7 @@ internal static class Program
 internal sealed class MonitorContext : ApplicationContext
 {
     readonly Surface panel=new(), popup=new(true);
+    Surface? docked;
     readonly ThermalLink link=new();
     readonly Queue<Sample> history=new();
     readonly CancellationTokenSource stop=new();
@@ -72,7 +73,7 @@ internal sealed class MonitorContext : ApplicationContext
         menu.Items.Add("退出 QMonitor",null,(_,_)=>ExitThread());
         tray=new NotifyIcon {Icon=icon,Text="QMonitor",ContextMenuStrip=menu,Visible=true};
         tray.MouseClick+=(_,e)=> {if(e.Button==MouseButtons.Left)toggle.Checked=!toggle.Checked;};
-        panel.MouseUp+=(_,e)=> {if(e.Button==MouseButtons.Right)menu.Show(Cursor.Position);};
+        panel.MouseUp+=OpenPanelMenu;
         timer.Tick+=(_,_)=>TrackHover();
         timer.Start();
         _=Task.Run(SampleLoop);
@@ -90,11 +91,13 @@ internal sealed class MonitorContext : ApplicationContext
     async Task PositionLoop()
     {
         using var tick=new PeriodicTimer(TimeSpan.FromMilliseconds(550));
+        Taskbar? previous=null;
         do
         {
             Taskbar? layout=null;
-            try { layout=Taskbar.Detect(); }
+            try { layout=Taskbar.Detect(previous); }
             catch(Exception e) { error=e.Message; }
+            previous=layout;
             Post(()=>
             {
                 located=clock.ElapsedMilliseconds;
@@ -166,17 +169,50 @@ internal sealed class MonitorContext : ApplicationContext
         if(hot!=next) {hot=next;RefreshPanel();}
     }
 
+    void OpenPanelMenu(object? sender,MouseEventArgs e)
+    {
+        if(e.Button==MouseButtons.Right) menu.Show(Cursor.Position);
+    }
+
     void RefreshPanel()
     {
         if(taskbar==null || charts==null || paused)
         {
             panel.Clear();
+            docked?.Clear();
             popup.Clear();
             return;
         }
         var r=taskbar.Panel;
         using var main=charts.Panel(taskbar,hot);
-        panel.Present(main,r.Location);
+        if(taskbar.Floating)
+        {
+            docked?.Clear();
+            panel.Present(main,r.Location);
+        }
+        else
+        {
+            panel.Clear();
+            try
+            {
+                if(docked==null || docked.Host!=taskbar.Handle || !docked.IsHandleCreated)
+                {
+                    docked?.Dispose();
+                    docked=new Surface(host:taskbar.Handle) { Text="QMonitor" };
+                    docked.MouseUp+=OpenPanelMenu;
+                }
+                docked.Present(main,new(r.Left-taskbar.Bounds.Left,r.Top-taskbar.Bounds.Top));
+            }
+            catch(Exception e) when(e is System.ComponentModel.Win32Exception or ObjectDisposedException)
+            {
+                // Explorer can replace the parent between measurement and painting.
+                error=e.Message;
+                docked?.Dispose();
+                docked=null;
+                popup.Clear();
+                return;
+            }
+        }
         if(hot<0){popup.Clear();return;}
         using var detail=charts.Popup(hot,taskbar.Dpi);
         int gap=taskbar.Dpi/12;
@@ -194,6 +230,7 @@ internal sealed class MonitorContext : ApplicationContext
         tray.Dispose();
         icon.Dispose();
         panel.Dispose();
+        docked?.Dispose();
         popup.Dispose();
         menu.Dispose();
         timer.Dispose();

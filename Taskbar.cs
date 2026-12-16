@@ -3,7 +3,7 @@ using System.Windows.Automation;
 
 namespace QMonitor;
 
-internal sealed record Taskbar(Rectangle Bounds, Rectangle Panel, int Dpi, int? StartX, bool Floating)
+internal sealed record Taskbar(nint Handle, Rectangle Bounds, Rectangle Panel, int Dpi, int? StartX, bool Floating)
 {
     [StructLayout(LayoutKind.Sequential)]
     struct Rect { public int L,T,R,B; public Rectangle Value => Rectangle.FromLTRB(L,T,R,B); }
@@ -13,7 +13,7 @@ internal sealed record Taskbar(Rectangle Bounds, Rectangle Panel, int Dpi, int? 
     [DllImport("user32")] static extern nint GetForegroundWindow();
     [DllImport("user32")] static extern bool IsWindowVisible(nint handle);
 
-    public static Taskbar? Detect()
+    public static Taskbar? Detect(Taskbar? previous)
     {
         var h = FindWindow("Shell_TrayWnd",null);
         if(h==0 || !IsWindowVisible(h) || !GetWindowRect(h,out var rect)) return null;
@@ -25,6 +25,19 @@ internal sealed record Taskbar(Rectangle Bounds, Rectangle Panel, int Dpi, int? 
         var fg = GetForegroundWindow();
         if(fg!=h && GetWindowRect(fg,out var active) && active.Value.Contains(screen)) return null;
 
+        // Explorer can temporarily withdraw its accessibility tree while showing Start
+        // or a preview. This is not evidence that the previously measured slot closed.
+        var stable = previous is { Floating:false } && previous.Handle==h &&
+            previous.Bounds==bar && previous.Dpi==dpi ? previous : null;
+        try { return Measure(h,bar,dpi,s,stable); }
+        catch(Exception e) when(e is ElementNotAvailableException or COMException or InvalidOperationException)
+        {
+            return stable;
+        }
+    }
+
+    static Taskbar Measure(nint h,Rectangle bar,int dpi,double s,Taskbar? stable)
+    {
         int? start=null;
         List<SpanX> occupied=[];
         var root=AutomationElement.FromHandle(h);
@@ -36,12 +49,14 @@ internal sealed record Taskbar(Rectangle Bounds, Rectangle Panel, int Dpi, int? 
         cache.Add(AutomationElement.ClassNameProperty);
         cache.Add(AutomationElement.AutomationIdProperty);
         cache.Add(AutomationElement.ControlTypeProperty);
+        cache.Add(AutomationElement.ProcessIdProperty);
         bool hasTray=false,hasApps=false;
         using (cache.Activate())
         {
             foreach (AutomationElement item in root.FindAll(TreeScope.Descendants,condition))
             {
                 var a=item.Cached;
+                if (a.ProcessId==Environment.ProcessId) continue;
                 var r=a.BoundingRectangle;
                 if (r.IsEmpty || r.Height<=0 || r.Width<=0 || r.Bottom<=bar.Top || r.Top>=bar.Bottom) continue;
                 var cls=a.ClassName ?? "";
@@ -55,11 +70,16 @@ internal sealed record Taskbar(Rectangle Bounds, Rectangle Panel, int Dpi, int? 
             }
         }
         double preferredWidth=Charts.DesignWidth*Charts.PanelZoom;
-        if (start!=null && hasApps && hasTray && Layout.Place(new(bar.Left,bar.Right),occupied,s,preferredWidth) is {} slot)
-            return new(bar,new(slot.Left,bar.Top,slot.Right-slot.Left,bar.Height),dpi,start,false);
+        if (start!=null && hasApps && hasTray)
+        {
+            if(Layout.Place(new(bar.Left,bar.Right),occupied,s,preferredWidth) is {} slot)
+                return new(h,bar,new(slot.Left,bar.Top,slot.Right-slot.Left,bar.Height),dpi,start,false);
+        }
+        else if(stable!=null && !occupied.Any(b=>b.Left<stable.Panel.Right && b.Right>stable.Panel.Left))
+            return stable;
 
         // Never guess the start or tray position. Keep every metric accessible above the taskbar.
         int gap=(int)Math.Ceiling(6*s);
-        return new(bar,new(bar.Left+gap,bar.Top-gap-bar.Height,(int)Math.Round(preferredWidth*s),bar.Height),dpi,start,true);
+        return new(h,bar,new(bar.Left+gap,bar.Top-gap-bar.Height,(int)Math.Round(preferredWidth*s),bar.Height),dpi,start,true);
     }
 }
