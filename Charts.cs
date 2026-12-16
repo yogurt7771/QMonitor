@@ -182,7 +182,7 @@ internal sealed class Charts(Sample[] history)
             var m=(Metric)(2*col+row);
             if(col<2)
             {
-                Text(g,labels[(int)m],left,y,9.5f,muted,strong:false);
+                Text(g,labels[(int)m],left,y,9.5f,muted);
                 var text=Show(now[m],"%");
                 Reading(g,m,text,right-14,y,29,text.Length==4?9.4f:11,Ink,right:true,compact:true);
             }
