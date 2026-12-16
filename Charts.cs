@@ -10,7 +10,7 @@ internal sealed class Charts(Sample[] history)
 {
     readonly bool dark = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","SystemUsesLightTheme",1) is 0;
     readonly Sample now=history[^1];
-    readonly static int[] boundaries=[0,78,156,212,276];
+    readonly static int[] boundaries=[0,66,132,218,276];
     readonly static Metric[][] groups=[[Cpu,Gpu],[Ram,Vram],[Up,Down,Read,Write],[CpuTemp,GpuTemp,BoardTemp]];
     readonly static string[] labels=["CPU","GPU","内存","显存","上传","下载","读取","写入","CPU","GPU","主板"];
     readonly static string[] titles=["处理器与显卡利用率","内存与显存占用率","网络与磁盘","硬件温度"];
@@ -26,17 +26,17 @@ internal sealed class Charts(Sample[] history)
     public static int GroupAt(float x) => Array.FindIndex(boundaries, b=>b>x)-1;
     public static int Center(int group) => (boundaries[group]+boundaries[group+1])/2;
 
-    static void Text(Graphics g,string text,float x,float y,float size,Color color,bool center=false,bool strong=true,bool right=false)
+    static void Text(Graphics g,string text,float x,float y,float size,Color color,bool center=false,bool strong=true)
     {
         using var font=new Font("Microsoft YaHei UI",size,strong?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel);
         using var brush=new SolidBrush(color);
         using var sf=new StringFormat(StringFormat.GenericTypographic)
-            { Alignment=right?StringAlignment.Far:center?StringAlignment.Center:StringAlignment.Near, LineAlignment=StringAlignment.Center };
+            { Alignment=center?StringAlignment.Center:StringAlignment.Near, LineAlignment=StringAlignment.Center };
         g.DrawString(text,font,brush,x,y,sf);
     }
 
     // Visual thresholds only. Keep plot colors fixed so series remain identifiable.
-    void Reading(Graphics g,Metric m,string text,float x,float y,float width,float size,Color normal,bool right=false)
+    void Reading(Graphics g,Metric m,string text,float x,float y,float width,float size,Color normal,bool left=false)
     {
         var (warning,critical) = m switch
         {
@@ -57,7 +57,7 @@ internal sealed class Charts(Sample[] history)
             Card(g,width,size*1.56f,fill,2.5f);
             g.Restore(state);
         }
-        Text(g,text,right?x+width/2-1:x,y,size,ink,!right,right:right);
+        Text(g,text,left?x-width/2+1:x,y,size,ink,!left);
     }
 
     static void Card(Graphics g,float w,float h,Color color,float radius)
@@ -135,13 +135,15 @@ internal sealed class Charts(Sample[] history)
     }
     static double Displayed(double v) => Math.Round(v,MidpointRounding.AwayFromZero);
     static string Show(double v,string unit) => double.IsFinite(v)?$"{Displayed(v):0}{unit}":"—";
-    static string Rate(double v)
+    static string Rate(double v,bool compact=false)
     {
         if(!double.IsFinite(v)) return "—";
-        string[] units=["B/s","KB/s","MB/s","GB/s"];
+        const string units="BKMGT";
         int i=0;
-        while(i<units.Length-1 && v>=1000) {v/=1000;i++;}
-        return $"{v:0.#} {units[i]}";
+        while(i<units.Length-1 && v>=(compact?999.5:999.95)) {v/=1000;i++;}
+        if(compact)
+            return (i==0 || v>=10 ? $"{v:0}" : $"{v:0.#}") + units[i];
+        return $"{v:0.#} {units[i]}{(i==0?"":"B")}/s";
     }
 
     public Bitmap Panel(Taskbar t,int hot)
@@ -159,22 +161,34 @@ internal sealed class Charts(Sample[] history)
             g.DrawLine(line,mid-6,45,mid+6,45);
             g.TranslateTransform(-boundaries[hot],-1);
         }
-        for(int col=0;col<3;col++)
         for(int row=0;row<2;row++)
         {
-            float x=boundaries[col],y=14+row*20;
-            string name=col==2?(row==0?"网络":"磁盘"):labels[(int)groups[col][row]];
-            Text(g,name,x+11.5f,y,10,Ink,true);
-            Metric[] lines=col==2?(row==0?[Up,Down]:[Read,Write]):[groups[col][row]];
-            Plot(g,new(x+24,y-8,col==2?28:23,16),lines);
-            if(col<2) Reading(g,lines[0],Show(now[lines[0]],"%"),x+62.5f,y,29,9.3f,Ink,true);
+            float y=14+row*20;
+            for(int col=0;col<2;col++)
+            {
+                float x=boundaries[col];
+                var m=groups[col][row];
+                Text(g,labels[(int)m],x+10,y,9.3f,Ink,true);
+                var text=Show(now[m],"%");
+                Reading(g,m,text,x+32.5f,y,24,text.Length==4?8:9.3f,Ink,left:true);
+                Plot(g,new(x+46.5f,y-8,15.5f,16),[m]);
+            }
+            Metric[] io=row==0?[Up,Down]:[Read,Write];
+            for(int j=0;j<2;j++)
+            {
+                var m=io[j];
+                string direction=m switch { Up=>"↑",Down=>"↓",Read=>"读",_=>"写" };
+                string rate=Rate(now[m],true);
+                Text(g,direction+rate,boundaries[2]+33*j,y,rate.Length>=4?8.2f:9.1f,Tone(m));
+            }
+            Plot(g,new(boundaries[2]+66,y-8,16,16),io);
         }
         for(int i=0;i<3;i++)
         {
             var m=groups[3][i];
-            Reading(g,m,Show(now[m],"°"),223+21*i,11,20,9.3f,Tone(m));
+            Reading(g,m,Show(now[m],"°"),228+19*i,11,18,Displayed(now[m])>=100?7.6f:9.3f,Tone(m));
         }
-        Plot(g,new(214,19,60,23),groups[3]);
+        Plot(g,new(220,19,54,23),groups[3]);
         return b;
     }
 
