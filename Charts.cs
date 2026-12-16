@@ -27,6 +27,22 @@ internal sealed class Charts(Sample[] history)
         _ => dark?Color.FromArgb(82,225,171):Color.FromArgb(5,116,82)
     };
 
+    Color RateInk(Metric metric,double bytesPerSecond)
+    {
+        if(!double.IsFinite(bytesPerSecond)) return Ink;
+        var (green,orange,red)=metric switch
+        {
+            Up => (500_000,2_000_000,8_000_000),
+            Down => (1_000_000,10_000_000,30_000_000),
+            Read or Write => (1_000_000,10_000_000,100_000_000),
+            _ => throw new ArgumentOutOfRangeException(nameof(metric))
+        };
+        if(bytesPerSecond>=red) return dark?Color.FromArgb(255,135,150):Color.FromArgb(188,16,44);
+        if(bytesPerSecond>=orange) return dark?Color.FromArgb(255,177,88):Color.FromArgb(166,75,0);
+        if(bytesPerSecond>=green) return dark?Color.FromArgb(100,224,156):Color.FromArgb(0,111,63);
+        return Ink;
+    }
+
     public static int GroupAt(float x) => Array.FindIndex(boundaries, b=>b>x)-1;
     public static int Center(int group) => (boundaries[group]+boundaries[group+1])/2;
 
@@ -191,7 +207,7 @@ internal sealed class Charts(Sample[] history)
                 string direction=m switch { Up=>"↑",Down=>"↓",Read=>"读",_=>"写" };
                 string rate=Rate(now[m],true);
                 Text(g,direction,left-1,y,col==2?11:9.8f,Tone(m));
-                Text(g,rate,right,y,rate.Length>=4?9.2f:10.6f,Ink,right:true);
+                Text(g,rate,right,y,rate.Length>=4?9.2f:10.6f,RateInk(m,now[m]),right:true);
             }
             Plot(g,new(left+1,y+7.9f,right-left-2,4.4f),[m]);
         }
@@ -242,7 +258,9 @@ internal sealed class Charts(Sample[] history)
             for(int i=0;i<4;i++)
             {
                 Metric m=groups[2][i];
-                Text(g,$"{labels[(int)m]}  {Rate(now[m])}",15+140*(i%2),135+22*(i/2),12,Tone(m));
+                float x=15+140*(i%2), y=135+22*(i/2);
+                Text(g,labels[(int)m],x,y,12,Tone(m));
+                Text(g,Rate(now[m]),x+31,y,12,RateInk(m,now[m]));
             }
         }
         else
