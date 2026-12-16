@@ -1,0 +1,202 @@
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using Microsoft.Win32;
+using static QMonitor.Metric;
+
+namespace QMonitor;
+
+internal sealed class Charts(Sample[] history)
+{
+    readonly bool dark = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","SystemUsesLightTheme",1) is 0;
+    readonly Sample now=history[^1];
+    readonly static int[] boundaries=[0,68,136,204,276];
+    readonly static Metric[][] groups=[[Cpu,Gpu],[Ram,Vram],[Up,Down,Read,Write],[CpuTemp,GpuTemp,BoardTemp]];
+    readonly static string[] labels=["CPU","GPU","内存","显存","上传","下载","读取","写入","CPU","GPU","主板"];
+    readonly static string[] titles=["处理器与显卡利用率","内存与显存占用率","网络与磁盘","硬件温度"];
+    Color Ink => dark?Color.WhiteSmoke:Color.FromArgb(20,33,45);
+    Color Back => dark?Color.FromArgb(34,41,50):Color.FromArgb(250,252,254);
+    Color Tone(Metric m) => m switch {
+        Cpu or Ram or Up or CpuTemp => dark?Color.FromArgb(114,190,255):Color.FromArgb(0,97,196),
+        Gpu or Vram or Down or GpuTemp => dark?Color.FromArgb(255,173,105):Color.FromArgb(164,68,13),
+        Write => dark?Color.FromArgb(206,145,255):Color.FromArgb(138,67,180),
+        _ => dark?Color.FromArgb(82,225,171):Color.FromArgb(5,116,82)
+    };
+
+    public static int GroupAt(float x) => Array.FindIndex(boundaries, b=>b>x)-1;
+    public static int Center(int group) => (boundaries[group]+boundaries[group+1])/2;
+
+    static void Text(Graphics g,string text,float x,float y,float size,Color color,bool center=false,bool strong=true)
+    {
+        using var font=new Font("Microsoft YaHei UI",size,strong?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel);
+        using var brush=new SolidBrush(color);
+        using var sf=new StringFormat(StringFormat.GenericTypographic)
+            { Alignment=center?StringAlignment.Center:StringAlignment.Near, LineAlignment=StringAlignment.Center };
+        g.DrawString(text,font,brush,x,y,sf);
+    }
+
+    static void Card(Graphics g,float w,float h,Color color,float radius)
+    {
+        using var path=new GraphicsPath();
+        float r=2*radius;
+        path.AddArc(0,0,r,r,180,90);
+        path.AddArc(w-r,0,r,r,270,90);
+        path.AddArc(w-r,h-r,r,r,0,90);
+        path.AddArc(0,h-r,r,r,90,90);
+        path.CloseFigure();
+        using var fill=new SolidBrush(color);
+        g.FillPath(fill,path);
+    }
+    static Graphics Begin(Bitmap b,int w,int h)
+    {
+        var g=Graphics.FromImage(b);
+        g.ScaleTransform((float)b.Width/w,(float)b.Height/h);
+        g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        return g;
+    }
+
+    void Plot(Graphics g,RectangleF r,Metric[] lines,bool large=false)
+    {
+        double min=0,max=100;
+        if(lines[0] is Up or Read)
+        {
+            var peak=history.SelectMany(s=>lines.Select(m=>s[m])).Where(double.IsFinite).DefaultIfEmpty(0).Max();
+            max=Math.Pow(2,Math.Ceiling(Math.Log2(Math.Max(1024,peak))));
+        }
+        if(lines[0]==CpuTemp)
+        {
+            var temps=history.SelectMany(s=>lines.Select(m=>s[m])).Where(double.IsFinite).ToArray();
+            min=Math.Min(30,Math.Floor(temps.DefaultIfEmpty(30).Min()/10)*10);
+            max=Math.Max(90,Math.Ceiling(temps.DefaultIfEmpty(90).Max()/10)*10);
+        }
+        using var grid=new Pen(Color.FromArgb(38,Ink),.55f);
+        int steps=large?2:1;
+        for(int k=large?0:1;k<=steps;k++)
+        {
+            float y=r.Top+k*r.Height/steps;
+            g.DrawLine(grid,r.Left,y,r.Right,y);
+            if(large && lines[0]==CpuTemp)
+                Text(g,$"{max-(max-min)*k/steps:0}°",13,y,10,Ink,false,false);
+        }
+        foreach(var m in lines)
+        {
+            var color=Tone(m);
+            using var pen=new Pen(color,large?1.8f:1.35f){LineJoin=LineJoin.Round};
+            using var fill=new SolidBrush(Color.FromArgb(lines.Length==1?34:16,color));
+            using var dot=new SolidBrush(color);
+            var pts=new List<PointF>(30);
+            void DrawSegment()
+            {
+                if(pts.Count>1)
+                {
+                    if(lines.Length<3) g.FillPolygon(fill,[new(pts[0].X,r.Bottom),..pts,new(pts[^1].X,r.Bottom)]);
+                    g.DrawLines(pen,pts.ToArray());
+                }
+                else if(pts.Count==1) g.FillEllipse(dot,pts[0].X-1,pts[0].Y-1,2,2);
+                pts.Clear();
+            }
+            foreach(var sample in history)
+            {
+                double value=sample[m];
+                if(!double.IsFinite(value)){DrawSegment();continue;}
+                float age=(float)(now.Time-sample.Time).TotalSeconds;
+                float x=r.Right-r.Width*Math.Clamp(age/30,0,1);
+                float y=r.Bottom-r.Height*(float)Math.Clamp((value-min)/(max-min),0,1);
+                pts.Add(new(x,y));
+            }
+            DrawSegment();
+        }
+    }
+    static string Show(double v,string unit) => double.IsFinite(v)?$"{v:0}{unit}":"—";
+    static string Rate(double v)
+    {
+        if(!double.IsFinite(v)) return "—";
+        string[] units=["B/s","KB/s","MB/s","GB/s"];
+        int i=0;
+        while(i<units.Length-1 && v>=1000) {v/=1000;i++;}
+        return $"{v:0.#} {units[i]}";
+    }
+
+    public Bitmap Panel(Taskbar t,int hot)
+    {
+        var b=new Bitmap(t.Panel.Width,t.Panel.Height,PixelFormat.Format32bppPArgb);
+        using var g=Begin(b,276,48);
+        if(t.Floating) Card(g,276,48,Back,6);
+        else g.Clear(Color.FromArgb(2,Back)); // Transparent pixels don't receive hover.
+        if(hot>=0)
+        {
+            g.TranslateTransform(boundaries[hot],1);
+            Card(g,boundaries[hot+1]-boundaries[hot]-1,46,Color.FromArgb(30,Tone(Cpu)),5);
+            using var line=new Pen(Tone(Cpu),2);
+            float mid=Center(hot)-boundaries[hot];
+            g.DrawLine(line,mid-6,45,mid+6,45);
+            g.TranslateTransform(-boundaries[hot],-1);
+        }
+        for(int col=0;col<3;col++)
+        for(int row=0;row<2;row++)
+        {
+            float x=boundaries[col],y=14+row*20;
+            string name=col==2?(row==0?"网络":"磁盘"):labels[(int)groups[col][row]];
+            Text(g,name,x+13,y,10.5f,Ink,true);
+            Metric[] lines=col==2?(row==0?[Up,Down]:[Read,Write]):[groups[col][row]];
+            Plot(g,new(x+27,y-8,36,16),lines);
+        }
+        for(int i=0;i<3;i++)
+        {
+            var m=groups[3][i];
+            Text(g,Show(now[m],"°"),216+24*i,11,10.3f,Tone(m),true);
+        }
+        Plot(g,new(207,19,66,23),groups[3]);
+        return b;
+    }
+
+    public Bitmap Popup(int group,int dpi)
+    {
+        var b=new Bitmap(300*dpi/96,180*dpi/96,PixelFormat.Format32bppPArgb);
+        using var g=Begin(b,300,180);
+        Card(g,300,180,Color.FromArgb(95,Ink),12);
+        g.TranslateTransform(1,1);
+        Card(g,298,178,Back,11);
+        Text(g,titles[group],14,20,14,Ink);
+        Text(g,"最近 30 秒",254,20,11,Ink,true,false);
+        if(group<2)
+        {
+            for(int i=0;i<2;i++)
+            {
+                Metric m=groups[group][i];
+                float y=48+68*i;
+                Text(g,$"{labels[(int)m]}   {Show(now[m],"%")}",14,y,13,Tone(m));
+                var gb=i==0?now.RamGB:now.VramGB;
+                string detail=group==0?Show(now[i==0?CpuTemp:GpuTemp]," °C"):
+                    double.IsFinite(gb)?$"{now[m]*gb/100:0.#} / {gb:0.#} GB":"—";
+                Text(g,detail,228,y,12,Ink,true,false);
+                Plot(g,new(15,y+16,267,33),[m],true);
+            }
+        }
+        else if(group==2)
+        {
+            for(int i=0;i<2;i++)
+            {
+                Text(g,i==0?"网络":"磁盘",14,56+i*44,12,Ink);
+                Plot(g,new(54,39+44*i,229,34),i==0?[Up,Down]:[Read,Write],true);
+            }
+            for(int i=0;i<4;i++)
+            {
+                Metric m=groups[2][i];
+                Text(g,$"{labels[(int)m]}  {Rate(now[m])}",15+140*(i%2),135+22*(i/2),12,Tone(m));
+            }
+        }
+        else
+        {
+            Plot(g,new(41,43,240,72),groups[3],true);
+            for(int i=0;i<3;i++)
+            {
+                var m=groups[3][i];
+                Text(g,labels[(int)m],44+104*i,137,12,Tone(m),true);
+                Text(g,Show(now[m]," °C"),44+104*i,156,15,Tone(m),true);
+            }
+        }
+        return b;
+    }
+}
