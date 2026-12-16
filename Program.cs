@@ -162,7 +162,7 @@ internal sealed class MonitorContext : ApplicationContext
         }
         var p=Cursor.Position;
         var r=taskbar.Panel;
-        int next=r.Contains(p) && !menu.Visible?Charts.GroupAt((p.X-r.Left)*276f/r.Width):-1;
+        int next=r.Contains(p) && !menu.Visible?Charts.GroupAt((p.X-r.Left)*(float)Charts.DesignWidth/r.Width):-1;
         if(hot!=next) {hot=next;RefreshPanel();}
     }
 
@@ -180,7 +180,7 @@ internal sealed class MonitorContext : ApplicationContext
         if(hot<0){popup.Clear();return;}
         using var detail=charts.Popup(hot,taskbar.Dpi);
         int gap=taskbar.Dpi/12;
-        int x=r.Left+Charts.Center(hot)*r.Width/276-detail.Width/2;
+        int x=r.Left+Charts.Center(hot)*r.Width/Charts.DesignWidth-detail.Width/2;
         x=Math.Clamp(x,taskbar.Bounds.Left+gap,taskbar.Bounds.Right-gap-detail.Width);
         popup.Present(detail,new(x,r.Top-detail.Height-gap));
     }

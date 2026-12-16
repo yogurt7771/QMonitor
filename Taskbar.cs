@@ -54,11 +54,12 @@ internal sealed record Taskbar(Rectangle Bounds, Rectangle Panel, int Dpi, int? 
                 occupied.Add(block);
             }
         }
-        if (start!=null && hasApps && hasTray && Layout.Place(new(bar.Left,bar.Right),occupied,s) is {} slot)
+        double preferredWidth=Charts.DesignWidth*Charts.PanelZoom;
+        if (start!=null && hasApps && hasTray && Layout.Place(new(bar.Left,bar.Right),occupied,s,preferredWidth) is {} slot)
             return new(bar,new(slot.Left,bar.Top,slot.Right-slot.Left,bar.Height),dpi,start,false);
 
         // Never guess the start or tray position. Keep every metric accessible above the taskbar.
         int gap=(int)Math.Ceiling(6*s);
-        return new(bar,new(bar.Left+gap,bar.Top-gap-bar.Height,(int)Math.Round(276*s),bar.Height),dpi,start,true);
+        return new(bar,new(bar.Left+gap,bar.Top-gap-bar.Height,(int)Math.Round(preferredWidth*s),bar.Height),dpi,start,true);
     }
 }

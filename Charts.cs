@@ -8,10 +8,12 @@ namespace QMonitor;
 
 internal sealed class Charts(Sample[] history)
 {
+    internal const int DesignWidth=276;
+    internal const double PanelZoom=1.10;
     readonly bool dark = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","SystemUsesLightTheme",1) is 0;
     readonly Sample now=history[^1];
     // Network and disk have separate columns but share one detail popup.
-    readonly static int[] columns=[0,57,117,160,209,276];
+    readonly static int[] columns=[0,57,117,160,209,DesignWidth];
     readonly static int[] boundaries=[columns[0],columns[1],columns[2],columns[4],columns[5]];
     readonly static Metric[][] groups=[[Cpu,Gpu],[Ram,Vram],[Up,Down,Read,Write],[CpuTemp,GpuTemp,BoardTemp]];
     readonly static string[] labels=["CPU","GPU","内存","显存","上传","下载","读取","写入","CPU","GPU","主板"];
@@ -153,8 +155,8 @@ internal sealed class Charts(Sample[] history)
     public Bitmap Panel(Taskbar t,int hot)
     {
         var b=new Bitmap(t.Panel.Width,t.Panel.Height,PixelFormat.Format32bppPArgb);
-        using var g=Begin(b,276,48);
-        if(t.Floating) Card(g,276,48,Back,6);
+        using var g=Begin(b,DesignWidth,48);
+        if(t.Floating) Card(g,DesignWidth,48,Back,6);
         else g.Clear(Color.FromArgb(2,Back)); // Transparent pixels don't receive hover.
         if(hot>=0)
         {
@@ -162,9 +164,12 @@ internal sealed class Charts(Sample[] history)
             Card(g,boundaries[hot+1]-boundaries[hot]-1,46,Color.FromArgb(30,Tone(Cpu)),5);
             using var line=new Pen(Tone(Cpu),2);
             float mid=Center(hot)-boundaries[hot];
-            g.DrawLine(line,mid-6,45,mid+6,45);
+            g.DrawLine(line,mid-6,46,mid+6,46);
             g.TranslateTransform(-boundaries[hot],-1);
         }
+        // The shell controls height. Use the top and bottom padding for the larger content.
+        g.TranslateTransform(0,24*(1-(float)PanelZoom));
+        g.ScaleTransform(1,(float)PanelZoom);
         var muted=dark?Color.FromArgb(189,205,219):Color.FromArgb(63,83,99);
         using var divider=new Pen(Color.FromArgb(43,Ink),.55f);
         for(int i=1;i<columns.Length-1;i++) g.DrawLine(divider,columns[i],7,columns[i],41);
