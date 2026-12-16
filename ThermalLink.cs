@@ -1,11 +1,11 @@
 using System.Diagnostics;
 using System.IO.Pipes;
-using System.Security.Principal;
+using System.Globalization;
 using System.Text;
 
 namespace QMonitor;
 
-// The UI owns an unpredictable, same-user, read-only pipe. The helper never accepts commands.
+// The UI owns a same-user, read-only pipe. The helper never accepts commands.
 internal sealed class ThermalLink : IDisposable
 {
     record Reading(double Cpu, double Board, long At, string Report);
@@ -14,6 +14,17 @@ internal sealed class ThermalLink : IDisposable
     public bool Active { get; private set; }
     public string Status { get; private set; } = "未启用温度助手";
     public string Report => reading?.Report ?? Status;
+    public static bool Installed => File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+        "QMonitor","Sensors","QMonitor.Sensors.exe"));
+
+    static void RequestReadings()
+    {
+        // No parameters cross the elevation boundary. Windows enforces the registered task ACL.
+        dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service",true)!)!;
+        service.Connect();
+        dynamic task = service.GetFolder(@"\").GetTask("QMonitor Sensors");
+        task.Run(null);
+    }
     public (double,double) Read()
     {
         var r = reading;
@@ -25,22 +36,27 @@ internal sealed class ThermalLink : IDisposable
         if (Active) return;
         Active = true;
         Status = "温度助手连接中";
-        string name = "QMonitor-" + Guid.NewGuid().ToString("N");
+        string name = $"QMonitor-Sensors-{Process.GetCurrentProcess().SessionId}";
         try
         {
             using var pipe = new NamedPipeServerStream(name, PipeDirection.In, 1, PipeTransmissionMode.Byte,
                 PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-            using var child = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--temperatures "+name)
-                { UseShellExecute=true, Verb="runas", WorkingDirectory=AppContext.BaseDirectory });
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-            timeout.CancelAfter(25000);
-            await pipe.WaitForConnectionAsync(timeout.Token);
+            timeout.CancelAfter(20000);
+            var connection = pipe.WaitForConnectionAsync(timeout.Token);
+            // A previous reader can still be finishing when the UI is restarted.
+            for (int attempt=0;attempt<3 && !connection.IsCompleted;attempt++)
+            {
+                await Task.Run(RequestReadings,timeout.Token);
+                await Task.WhenAny(connection,Task.Delay(2500,timeout.Token));
+            }
+            await connection;
             using var input = new StreamReader(pipe);
             while (await input.ReadLineAsync(stop.Token) is { } line)
             {
                 var fields = line.Split('|');
                 if (fields.Length!=3) continue;
-                var current = new Reading(double.Parse(fields[0]), double.Parse(fields[1]), Environment.TickCount64,
+                var current = new Reading(double.Parse(fields[0],CultureInfo.InvariantCulture), double.Parse(fields[1],CultureInfo.InvariantCulture), Environment.TickCount64,
                     Encoding.UTF8.GetString(Convert.FromBase64String(fields[2])));
                 reading = current;
                 Status = double.IsNaN(current.Cpu) || double.IsNaN(current.Board) ? "部分温度传感器不可用" : "温度助手已连接";
@@ -52,23 +68,4 @@ internal sealed class ThermalLink : IDisposable
     }
     public void Dispose() => stop.Cancel();
 
-    public static void Serve(string name)
-    {
-        if (!name.StartsWith("QMonitor-") || !Guid.TryParseExact(name[9..],"N",out _)) return;
-        try
-        {
-            using var pipe = new NamedPipeClientStream(".",name,PipeDirection.Out,PipeOptions.None,TokenImpersonationLevel.Identification);
-            pipe.Connect(8000);
-            using var output = new StreamWriter(pipe) { AutoFlush=true };
-            using var sensors = new Thermals();
-            sensors.Open();
-            while (pipe.IsConnected)
-            {
-                var (cpu,board) = sensors.Read();
-                output.WriteLine($"{cpu}|{board}|{Convert.ToBase64String(Encoding.UTF8.GetBytes(sensors.Diagnostic))}");
-                Thread.Sleep(1000);
-            }
-        }
-        catch (Exception) { /* A closed pipe also signals UI shutdown. */ }
-    }
 }

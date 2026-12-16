@@ -9,11 +9,10 @@ internal static class Program
     [STAThread]
     static void Main(string[] args)
     {
-        if(args is ["--temperatures", var name]) { ThermalLink.Serve(name); return; }
         using var singleton=new Mutex(true,@"Local\QMonitor.1",out var acquired);
         if(!acquired) return;
         ApplicationConfiguration.Initialize();
-        using var monitor=new MonitorContext(args.Contains("--sensors"),args.Contains("--diagnose"));
+        using var monitor=new MonitorContext(args.Contains("--sensors") || ThermalLink.Installed,args.Contains("--diagnose"));
         Application.Run(monitor);
     }
 }
@@ -63,12 +62,12 @@ internal sealed class MonitorContext : ApplicationContext
         var toggle=new ToolStripMenuItem("显示监控面板") {Checked=true,CheckOnClick=true};
         toggle.CheckedChanged+=(_,_)=> {paused=!toggle.Checked; RefreshPanel();};
         menu.Items.Add(toggle);
-        var heat=new ToolStripMenuItem("启用 CPU 和主板温度（管理员）");
+        var heat=new ToolStripMenuItem("连接温度助手");
         heat.Click+=async (_,_)=>await link.Start();
         menu.Items.Add(heat);
         menu.Items.Add("传感器状态",null,(_,_)=>MessageBox.Show(
             link.Status+Environment.NewLine+link.Report+Environment.NewLine+error,"QMonitor"));
-        menu.Opening+=(_,_)=> {heat.Enabled=!link.Active; heat.Text=link.Active?link.Status:"启用 CPU 和主板温度（管理员）";};
+        menu.Opening+=(_,_)=> {heat.Enabled=!link.Active; heat.Text=link.Active?link.Status:"连接温度助手";};
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出 QMonitor",null,(_,_)=>ExitThread());
         tray=new NotifyIcon {Icon=icon,Text="QMonitor",ContextMenuStrip=menu,Visible=true};

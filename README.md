@@ -5,16 +5,23 @@ Windows 11 主屏任务栏上的四格紧凑曲线。每秒采集一次，保留
 ## 启动
 
 - 打开 `F:\QMonitor\QMonitor.exe`。主界面以当前用户身份运行，网络、磁盘、内存和 NVIDIA 指标无需额外提权。
-- 右击面板或托盘图标，选择「启用 CPU 和主板温度（管理员）」并确认 UAC。也可以在程序未运行时使用 `QMonitor.exe --sensors` 或部署目录的「QMonitor（含温度）」快捷方式。只有独立温度进程使用管理员权限。关闭主程序后它随管道断开退出。程序不安装驱动、服务或启动项。
+- 当前账号登录 8 秒后自动启动。手动打开普通版或「QMonitor（含温度）」快捷方式也会连接已授权的温度助手，无需重复确认 UAC。连接失败时可右击面板或托盘图标，选择「连接温度助手」。
 - 悬停在各格上看 30 秒明细。单击托盘图标显示或隐藏，右键可查看传感器状态或退出。程序仅允许运行一个主实例。
 - CPU / GPU 与内存 / 显存按百分比展示。第三格上行蓝色上传、橙色下载，下行绿色读取、紫色写入，两行独立缩放。第四格蓝色 CPU、橙色 GPU、绿色主板使用同一摄氏度刻度。缺少的温度显示「—」，不会用 0 或其他传感器替代。
+- 面板与悬停详情按四舍五入后的整数值显示提示。CPU、GPU、内存和显存占用率均在 85% 起显示橙底、95% 起显示红底。CPU 温度对应 85/95 °C，GPU 80/88 °C，主板 60/75 °C。这些是显示偏好，曲线颜色不变，没有提示音或弹窗。
 - UI Automation 读取主屏任务栏中开始、应用按钮和托盘的实际范围。优先 276 逻辑像素宽，可压缩至 204；空间不足时移到任务栏左上方。自动隐藏、全屏或任务栏重建期间可能短暂隐藏。布局异步检测，按钮刚移动时可能有短暂延迟。
 
 ## 数据来源
 
 系统时间差值与 GlobalMemoryStatusEx 获取 CPU 和物理内存。NVML 使用驱动的首张 NVIDIA 卡，显示利用率、已用显存比例与核心温度。活动以太网和 Wi-Fi 接口按字节差统计，排除名称描述含 Virtual 的接口。多网卡、VPN 或 Hyper-V 可能影响流量统计。磁盘通过 PDH PhysicalDisk 总计采样。速度单位 KB、MB 使用十进制，内存容量按 1024 进制换算。
 
-CPU 与主板温度通过 LibreHardwareMonitorLib 0.9.6 和本机现有 PawnIO 驱动读取。优先封装温度，主板只认明确定名的系统温度。助手使用随机命名、限当前用户、只允许向主程序发送读数的管道。对于未授权、硬件不支持或缺少传感器驱动的机器，温度可能不可用。
+CPU 与主板温度通过 LibreHardwareMonitorLib 0.9.6 和本机现有 PawnIO 驱动读取。优先封装温度，主板只认明确定名的系统温度。助手通过限当前用户的单向管道向主界面发送读数，不接收外部命令，主界面退出后助手自行退出。对于未授权、硬件不支持或缺少传感器驱动的机器，温度可能不可用。
+
+## 登录任务与撤销
+
+Windows 任务计划程序根目录中的 `QMonitor Login` 仅在当前用户登录时以普通权限执行 `F:\QMonitor\QMonitor.exe --sensors`。`QMonitor Sensors` 没有登录触发器，只允许按需以该账号最高权限运行 `C:\Program Files\QMonitor\Sensors\QMonitor.Sensors.exe`。读取器和依赖仅管理员与 SYSTEM 可写，两个任务都不保存密码。没有改动系统 UAC、驱动或其他软件的启动项。
+
+仅关闭自启可在任务计划程序中禁用 `QMonitor Login`，保留手动启动时的温度。要撤销两项授权，先退出主界面，再从项目根目录的管理员 PowerShell 运行 `.\Configure-Startup.ps1 -Remove`。这将注销两项任务，保留受保护的读取器文件，后续可重新注册。
 
 ## 构建与发布
 
@@ -25,8 +32,10 @@ dotnet restore QMonitor.csproj --locked-mode
 dotnet run --project tests/LayoutTests.csproj
 dotnet publish QMonitor.csproj -c Release --no-restore -o F:\QMonitor
 .\TemperatureShortcut.ps1 -Directory F:\QMonitor
+dotnet restore sensors/QMonitor.Sensors.csproj --locked-mode
+dotnet publish sensors/QMonitor.Sensors.csproj -c Release --no-restore -o local/reader
 ```
 
-发布目录需要整体保留，包含 runtimes 和依赖 DLL。测试是独立控制台项目，仅验证布局的完整宽度、缩窄、无解三种行为。
+首次部署后，从项目根目录的管理员 PowerShell 运行 `.\Configure-Startup.ps1`，一次授权部署读取器并创建计划任务。脚本会拒绝覆盖现有同名任务或不一致的读取器文件。日常界面更新仅需替换 F 盘的程序，不用重新配置计划任务。测试是独立控制台项目，仅验证布局的完整宽度、缩窄、无解三种行为。
 
 从项目根目录运行 `F:\QMonitor\QMonitor.exe --diagnose --sensors` 可在启动后 90 秒内将最新传感器值、面板位置与图表图像写入 `local\diagnostics`。诊断仅用于本地排查，不记录其他窗口内容。常规启动不写诊断文件。
