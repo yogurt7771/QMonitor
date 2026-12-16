@@ -10,7 +10,9 @@ internal sealed class Charts(Sample[] history)
 {
     readonly bool dark = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","SystemUsesLightTheme",1) is 0;
     readonly Sample now=history[^1];
-    readonly static int[] boundaries=[0,66,132,218,276];
+    // Network and disk have separate columns but share one detail popup.
+    readonly static int[] columns=[0,57,117,160,209,276];
+    readonly static int[] boundaries=[columns[0],columns[1],columns[2],columns[4],columns[5]];
     readonly static Metric[][] groups=[[Cpu,Gpu],[Ram,Vram],[Up,Down,Read,Write],[CpuTemp,GpuTemp,BoardTemp]];
     readonly static string[] labels=["CPU","GPU","内存","显存","上传","下载","读取","写入","CPU","GPU","主板"];
     readonly static string[] titles=["处理器与显卡利用率","内存与显存占用率","网络与磁盘","硬件温度"];
@@ -26,17 +28,17 @@ internal sealed class Charts(Sample[] history)
     public static int GroupAt(float x) => Array.FindIndex(boundaries, b=>b>x)-1;
     public static int Center(int group) => (boundaries[group]+boundaries[group+1])/2;
 
-    static void Text(Graphics g,string text,float x,float y,float size,Color color,bool center=false,bool strong=true)
+    static void Text(Graphics g,string text,float x,float y,float size,Color color,bool center=false,bool strong=true,bool right=false)
     {
         using var font=new Font("Microsoft YaHei UI",size,strong?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel);
         using var brush=new SolidBrush(color);
         using var sf=new StringFormat(StringFormat.GenericTypographic)
-            { Alignment=center?StringAlignment.Center:StringAlignment.Near, LineAlignment=StringAlignment.Center };
+            { Alignment=right?StringAlignment.Far:center?StringAlignment.Center:StringAlignment.Near, LineAlignment=StringAlignment.Center };
         g.DrawString(text,font,brush,x,y,sf);
     }
 
     // Visual thresholds only. Keep plot colors fixed so series remain identifiable.
-    void Reading(Graphics g,Metric m,string text,float x,float y,float width,float size,Color normal,bool left=false)
+    void Reading(Graphics g,Metric m,string text,float x,float y,float width,float size,Color normal,bool right=false,bool compact=false)
     {
         var (warning,critical) = m switch
         {
@@ -53,11 +55,12 @@ internal sealed class Charts(Sample[] history)
             var fill=high ? Color.FromArgb(183,20,45) : Color.FromArgb(255,170,69);
             ink=high ? Color.White : Color.FromArgb(70,42,0);
             var state=g.Save();
-            g.TranslateTransform(x-width/2,y-size*.78f);
-            Card(g,width,size*1.56f,fill,2.5f);
+            float height=size*(compact?1.25f:1.56f);
+            g.TranslateTransform(x-width/2,y-height/2);
+            Card(g,width,height,fill,2.5f);
             g.Restore(state);
         }
-        Text(g,text,left?x-width/2+1:x,y,size,ink,!left);
+        Text(g,text,right?x+width/2-1:x,y,size,ink,!right,right:right);
     }
 
     static void Card(Graphics g,float w,float h,Color color,float radius)
@@ -84,7 +87,7 @@ internal sealed class Charts(Sample[] history)
     void Plot(Graphics g,RectangleF r,Metric[] lines,bool large=false)
     {
         double min=0,max=100;
-        if(lines[0] is Up or Read)
+        if(lines[0] is Up or Down or Read or Write)
         {
             var peak=history.SelectMany(s=>lines.Select(m=>s[m])).Where(double.IsFinite).DefaultIfEmpty(0).Max();
             max=Math.Pow(2,Math.Ceiling(Math.Log2(Math.Max(1024,peak))));
@@ -95,9 +98,10 @@ internal sealed class Charts(Sample[] history)
             min=Math.Min(30,Math.Floor(temps.DefaultIfEmpty(30).Min()/10)*10);
             max=Math.Max(90,Math.Ceiling(temps.DefaultIfEmpty(90).Max()/10)*10);
         }
+        bool thin=r.Height<=5;
         using var grid=new Pen(Color.FromArgb(38,Ink),.55f);
         int steps=large?2:1;
-        for(int k=large?0:1;k<=steps;k++)
+        for(int k=large?0:1;!thin && k<=steps;k++)
         {
             float y=r.Top+k*r.Height/steps;
             g.DrawLine(grid,r.Left,y,r.Right,y);
@@ -107,7 +111,7 @@ internal sealed class Charts(Sample[] history)
         foreach(var m in lines)
         {
             var color=Tone(m);
-            using var pen=new Pen(color,large?1.8f:1.35f){LineJoin=LineJoin.Round};
+            using var pen=new Pen(color,large?1.8f:thin?1.05f:1.25f){LineJoin=LineJoin.Round};
             using var fill=new SolidBrush(Color.FromArgb(lines.Length==1?34:16,color));
             using var dot=new SolidBrush(color);
             var pts=new List<PointF>(30);
@@ -115,7 +119,7 @@ internal sealed class Charts(Sample[] history)
             {
                 if(pts.Count>1)
                 {
-                    if(lines.Length<3) g.FillPolygon(fill,[new(pts[0].X,r.Bottom),..pts,new(pts[^1].X,r.Bottom)]);
+                    if(!thin && lines.Length<3) g.FillPolygon(fill,[new(pts[0].X,r.Bottom),..pts,new(pts[^1].X,r.Bottom)]);
                     g.DrawLines(pen,pts.ToArray());
                 }
                 else if(pts.Count==1) g.FillEllipse(dot,pts[0].X-1,pts[0].Y-1,2,2);
@@ -161,34 +165,39 @@ internal sealed class Charts(Sample[] history)
             g.DrawLine(line,mid-6,45,mid+6,45);
             g.TranslateTransform(-boundaries[hot],-1);
         }
+        var muted=dark?Color.FromArgb(189,205,219):Color.FromArgb(63,83,99);
+        using var divider=new Pen(Color.FromArgb(43,Ink),.55f);
+        for(int i=1;i<columns.Length-1;i++) g.DrawLine(divider,columns[i],7,columns[i],41);
+        for(int col=0;col<4;col++)
         for(int row=0;row<2;row++)
         {
-            float y=14+row*20;
-            for(int col=0;col<2;col++)
+            float y=10.5f+row*21;
+            float left=columns[col]+(col==0?1.5f:5);
+            float right=columns[col+1]-4;
+            var m=(Metric)(2*col+row);
+            if(col<2)
             {
-                float x=boundaries[col];
-                var m=groups[col][row];
-                Text(g,labels[(int)m],x+10,y,9.3f,Ink,true);
+                Text(g,labels[(int)m],left,y,9.5f,muted,strong:false);
                 var text=Show(now[m],"%");
-                Reading(g,m,text,x+32.5f,y,24,text.Length==4?8:9.3f,Ink,left:true);
-                Plot(g,new(x+46.5f,y-8,15.5f,16),[m]);
+                Reading(g,m,text,right-14,y,29,text.Length==4?9.4f:11,Ink,right:true,compact:true);
             }
-            Metric[] io=row==0?[Up,Down]:[Read,Write];
-            for(int j=0;j<2;j++)
+            else
             {
-                var m=io[j];
                 string direction=m switch { Up=>"↑",Down=>"↓",Read=>"读",_=>"写" };
                 string rate=Rate(now[m],true);
-                Text(g,direction+rate,boundaries[2]+33*j,y,rate.Length>=4?8.2f:9.1f,Tone(m));
+                Text(g,direction,left-1,y,col==2?11:9.8f,Tone(m));
+                Text(g,rate,right,y,rate.Length>=4?9.2f:10.6f,Ink,right:true);
             }
-            Plot(g,new(boundaries[2]+66,y-8,16,16),io);
+            Plot(g,new(left+1,y+7.9f,right-left-2,4.4f),[m]);
         }
         for(int i=0;i<3;i++)
         {
             var m=groups[3][i];
-            Reading(g,m,Show(now[m],"°"),228+19*i,11,18,Displayed(now[m])>=100?7.6f:9.3f,Tone(m));
+            float x=columns[4]+13+21*i;
+            Text(g,labels[(int)m],x,9,8.2f,Tone(m),true);
+            Reading(g,m,Show(now[m],"°"),x,22,20,Displayed(now[m])>=100?7.8f:10.3f,Ink,compact:true);
         }
-        Plot(g,new(220,19,54,23),groups[3]);
+        Plot(g,new(215,30,58,12),groups[3]);
         return b;
     }
 
