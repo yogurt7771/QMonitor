@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Directory)
+param([ValidateNotNullOrEmpty()][string]$Directory = (Join-Path $PSScriptRoot 'artifacts\app'))
 $binary = (Resolve-Path -LiteralPath (Join-Path $Directory 'QMonitor.exe') -ErrorAction Stop).Path
 $path = Join-Path (Split-Path $binary) 'QMonitor（含温度）.lnk'
 if (Test-Path -LiteralPath $path) { return }

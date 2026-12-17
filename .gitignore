@@ -2,5 +2,14 @@ bin/
 obj/
 .vs/
 local/
+artifacts/
+publish/
+diagnostics/
 *.user
 *.log
+*.lnk
+*.pdb
+*.binlog
+*.dmp
+*.pubxml
+/QMonitor-source*.zip

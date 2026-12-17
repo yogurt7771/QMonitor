@@ -1,0 +1,18 @@
+<Project>
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);$(MSBuildThisFileDirectory)artifacts\**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <!-- Keep checkout paths, Git revision metadata and build symbols out of releases. -->
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <EnableSourceLink>false</EnableSourceLink>
+    <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
+    <PublishDir Condition="'$(MSBuildProjectName)' == 'QMonitor'">$(MSBuildThisFileDirectory)artifacts\app\</PublishDir>
+    <PublishDir Condition="'$(MSBuildProjectName)' == 'QMonitor.Sensors'">$(MSBuildThisFileDirectory)artifacts\reader\</PublishDir>
+  </PropertyGroup>
+</Project>

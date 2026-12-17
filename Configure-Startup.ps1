@@ -1,6 +1,9 @@
 #Requires -RunAsAdministrator
 [CmdletBinding()]
-param([switch]$Remove)
+param(
+    [switch]$Remove,
+    [ValidateNotNullOrEmpty()][string]$Directory = (Join-Path $PSScriptRoot 'artifacts\app')
+)
 $ErrorActionPreference = 'Stop'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $sid = $identity.User.Value
@@ -13,8 +16,7 @@ trap {
 $base = Join-Path $programFiles 'QMonitor'
 $target = Join-Path $base 'Sensors'
 $reader = Join-Path $target 'QMonitor.Sensors.exe'
-$app = 'F:\QMonitor\QMonitor.exe'
-$source = Join-Path $PSScriptRoot 'local\reader'
+$source = Join-Path $PSScriptRoot 'artifacts\reader'
 $service = New-Object -ComObject Schedule.Service
 $service.Connect()
 $root = $service.GetFolder('\')
@@ -35,7 +37,9 @@ if ($Remove) {
     return
 }
 if ($existing.Count) { throw 'An existing QMonitor task must be reviewed before setup.' }
+$app = Join-Path $Directory 'QMonitor.exe'
 if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw 'Deploy the desktop app first.' }
+$app = (Get-Item -LiteralPath $app).FullName
 if (!(Test-Path -LiteralPath (Join-Path $source 'QMonitor.Sensors.exe'))) { throw 'Build the sensor reader first.' }
 
 # Install only the published reader and dependencies. Never execute a user-writable
