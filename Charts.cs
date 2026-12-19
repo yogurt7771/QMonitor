@@ -15,9 +15,9 @@ internal sealed class Charts(Sample[] history)
     // Network and disk have separate columns but share one detail popup.
     readonly static int[] columns=[0,57,117,160,209,DesignWidth];
     readonly static int[] boundaries=[columns[0],columns[1],columns[2],columns[4],columns[5]];
-    readonly static Metric[][] groups=[[Cpu,Gpu],[Ram,Vram],[Up,Down,Read,Write],[CpuTemp,GpuTemp,BoardTemp]];
+    readonly static Metric[][] groups=[[Cpu,Ram],[Gpu,Vram],[Up,Down,Read,Write],[CpuTemp,GpuTemp,BoardTemp]];
     readonly static string[] labels=["CPU","GPU","内存","显存","上传","下载","读取","写入","CPU","GPU","主板"];
-    readonly static string[] titles=["处理器与显卡利用率","内存与显存占用率","网络与磁盘","硬件温度"];
+    readonly static string[] titles=["处理器与内存","显卡与显存","网络与磁盘","硬件温度"];
     Color Ink => dark?Color.WhiteSmoke:Color.FromArgb(20,33,45);
     Color Back => dark?Color.FromArgb(34,41,50):Color.FromArgb(250,252,254);
     Color Tone(Metric m) => m switch {
@@ -195,7 +195,7 @@ internal sealed class Charts(Sample[] history)
             float y=10.5f+row*21;
             float left=columns[col]+(col==0?1.5f:5);
             float right=columns[col+1]-4;
-            var m=(Metric)(2*col+row);
+            var m=col<2?groups[col][row]:(Metric)(2*col+row);
             if(col<2)
             {
                 Text(g,labels[(int)m],left,y,9.5f,muted);
@@ -239,12 +239,17 @@ internal sealed class Charts(Sample[] history)
                 float y=48+68*i;
                 Text(g,labels[(int)m],14,y,13,Tone(m));
                 Reading(g,m,Show(now[m],"%"),76,y,46,13,Tone(m));
-                var gb=i==0?now.RamGB:now.VramGB;
-                string detail=group==0?Show(now[i==0?CpuTemp:GpuTemp]," °C"):
-                    double.IsFinite(gb)?$"{now[m]*gb/100:0.#} / {gb:0.#} GB":"—";
-                if(group==0)
-                    Reading(g,i==0?CpuTemp:GpuTemp,detail,228,y,62,12,Ink);
-                else Text(g,detail,228,y,12,Ink,true,false);
+                // Utilization rows show their device temperature; memory rows show used / total.
+                if(i==0)
+                {
+                    var temp=group==0?CpuTemp:GpuTemp;
+                    Reading(g,temp,Show(now[temp]," °C"),228,y,62,12,Ink);
+                }
+                else
+                {
+                    var gb=group==0?now.RamGB:now.VramGB;
+                    Text(g,double.IsFinite(gb)?$"{now[m]*gb/100:0.#} / {gb:0.#} GB":"—",228,y,12,Ink,true,false);
+                }
                 Plot(g,new(15,y+16,267,33),[m],true);
             }
         }

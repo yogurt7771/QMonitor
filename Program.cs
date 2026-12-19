@@ -131,7 +131,7 @@ internal sealed class MonitorContext : ApplicationContext
         history.Enqueue(value);
         charts=new Charts(history.ToArray());
         string P(Metric m)=>double.IsFinite(value[m])?$"{value[m]:0}%":"—";
-        tray.Text=$"QMonitor · CPU {P(Metric.Cpu)} · GPU {P(Metric.Gpu)} · 内存 {P(Metric.Ram)} · 显存 {P(Metric.Vram)}";
+        tray.Text=$"QMonitor · CPU {P(Metric.Cpu)} · 内存 {P(Metric.Ram)} · GPU {P(Metric.Gpu)} · 显存 {P(Metric.Vram)}";
         RefreshPanel();
         if(diagnose && taskbar!=null && clock.ElapsedMilliseconds-lastReport>=5000 && clock.ElapsedMilliseconds<90000)
         {
