@@ -1,5 +1,7 @@
 <Project>
   <PropertyGroup>
+    <!-- Local builds are 0.0.0; release builds get the tag version from CI. -->
+    <Version>0.0.0</Version>
     <DefaultItemExcludes>$(DefaultItemExcludes);$(MSBuildThisFileDirectory)artifacts\**</DefaultItemExcludes>
   </PropertyGroup>
 
