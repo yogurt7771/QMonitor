@@ -10,7 +10,13 @@ internal static class Program
     static void Main(string[] args)
     {
         using var singleton=new Mutex(true,@"Local\QMonitor.1",out var acquired);
+        // After an update the previous instance is still exiting.
+        if(!acquired && args.Contains("--restart"))
+            try { acquired=singleton.WaitOne(TimeSpan.FromSeconds(15)); }
+            catch(AbandonedMutexException) { acquired=true; }
         if(!acquired) return;
+        Updater.Cleanup();
+        Settings.Current=Settings.Load();
         ApplicationConfiguration.Initialize();
         using var monitor=new MonitorContext(args.Contains("--sensors") || ThermalLink.Installed,args.Contains("--diagnose"));
         Application.Run(monitor);
@@ -36,6 +42,12 @@ internal sealed class MonitorContext : ApplicationContext
     long located;
     string? error;
     long lastReport;
+    Release? release;
+    Version? announced;
+    bool installing;
+    readonly ToolStripMenuItem update=new("检查更新");
+    PeriodicTimer? sampler;
+    SettingsForm? settingsForm;
     readonly Icon icon;
     [DllImport("user32")] static extern bool DestroyIcon(nint icon);
     static Icon CreateIcon()
@@ -69,17 +81,107 @@ internal sealed class MonitorContext : ApplicationContext
         menu.Items.Add("传感器状态",null,(_,_)=>MessageBox.Show(
             link.Status+Environment.NewLine+link.Report+Environment.NewLine+error,"QMonitor"));
         menu.Opening+=(_,_)=> {heat.Enabled=!link.Active; heat.Text=link.Active?link.Status:"连接温度助手";};
+        menu.Items.Add("设置…",null,(_,_)=>OpenSettings());
+        update.Click+=async (_,_)=>await UpdateClicked();
+        menu.Items.Add(update);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出 QMonitor",null,(_,_)=>ExitThread());
         tray=new NotifyIcon {Icon=icon,Text="QMonitor",ContextMenuStrip=menu,Visible=true};
+        tray.BalloonTipClicked+=async (_,_)=>await UpdateClicked();
         tray.MouseClick+=(_,e)=> {if(e.Button==MouseButtons.Left)toggle.Checked=!toggle.Checked;};
         panel.MouseUp+=OpenPanelMenu;
         timer.Tick+=(_,_)=>TrackHover();
         timer.Start();
         _=Task.Run(SampleLoop);
         _=Task.Run(PositionLoop);
+        _=Task.Run(UpdateLoop);
         if(enableSensors)
             panel.BeginInvoke(async ()=>await link.Start());
+    }
+
+    async Task UpdateLoop()
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(30),stop.Token);
+            do
+            {
+                if(Settings.Current.CheckUpdates) try
+                {
+                    var found=await Updater.Check(stop.Token);
+                    if(found!=null) Post(()=>Offer(found));
+                }
+                catch(Exception e) when(e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { }
+                await Task.Delay(TimeSpan.FromHours(24),stop.Token);
+            } while(true);
+        }
+        catch(OperationCanceledException) { }
+    }
+
+    void Offer(Release found)
+    {
+        release=found;
+        update.Text=$"更新到 v{found.Version}…";
+        if(announced==found.Version) return;
+        announced=found.Version;
+        tray.ShowBalloonTip(8000,"QMonitor 有新版本",$"v{found.Version} 已发布。点这里或右击托盘图标更新。",ToolTipIcon.Info);
+    }
+
+    async Task UpdateClicked()
+    {
+        if(installing) return;
+        installing=true;
+        update.Enabled=false;
+        try
+        {
+            if(release==null)
+            {
+                var found=await Updater.Check();
+                if(found==null)
+                {
+                    MessageBox.Show($"当前版本 v{Updater.Current} 已是最新。","QMonitor");
+                    return;
+                }
+                Offer(found);
+            }
+            var r=release!;
+            if(MessageBox.Show($"下载并安装 QMonitor v{r.Version}？\n\n当前版本 v{Updater.Current}。安装后 QMonitor 会自动重启，温度读取器保持不变。",
+                "QMonitor 更新",MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK) return;
+            await Updater.Install(r);
+            Updater.Restart();
+            ExitThread();
+        }
+        catch(Exception e)
+        {
+            var page=release?.Page;
+            if(MessageBox.Show($"更新失败：{e.Message}"+(page!=null?"\n\n要打开发布页手动下载吗？":""),"QMonitor 更新",
+                page!=null?MessageBoxButtons.YesNo:MessageBoxButtons.OK,MessageBoxIcon.Warning)==DialogResult.Yes)
+                Process.Start(new ProcessStartInfo(page!){UseShellExecute=true});
+        }
+        finally
+        {
+            installing=false;
+            update.Enabled=true;
+        }
+    }
+
+    void OpenSettings()
+    {
+        if(settingsForm is { IsDisposed:false }) { settingsForm.Activate(); return; }
+        settingsForm=new SettingsForm(ApplySettings);
+        settingsForm.Show();
+    }
+
+    // Live preview: the settings window calls this on every change and again on cancel.
+    void ApplySettings()
+    {
+        var s=Settings.Current;
+        try { if(sampler!=null) sampler.Period=TimeSpan.FromSeconds(s.IntervalSeconds); } catch(ObjectDisposedException) { }
+        while(history.Count>0 && (history.Last().Time-history.Peek().Time).TotalSeconds>s.HistorySeconds+s.IntervalSeconds/2)
+            history.Dequeue();
+        if(history.Count>0) charts=new Charts(history.ToArray());
+        hot=-1;
+        RefreshPanel();
     }
 
     void Post(Action action)
@@ -112,7 +214,7 @@ internal sealed class MonitorContext : ApplicationContext
     async Task SampleLoop()
     {
         using var metrics=new Sampling();
-        using var tick=new PeriodicTimer(TimeSpan.FromSeconds(1));
+        using var tick=sampler=new PeriodicTimer(TimeSpan.FromSeconds(Settings.Current.IntervalSeconds));
         do
         {
             try
@@ -126,7 +228,9 @@ internal sealed class MonitorContext : ApplicationContext
 
     void Receive(Sample value)
     {
-        while(history.Count>=31 || (history.Count>0 && (value.Time-history.Peek().Time).TotalSeconds>30.5))
+        var s=Settings.Current;
+        int capacity=(int)Math.Ceiling(s.HistorySeconds/s.IntervalSeconds)+1;
+        while(history.Count>=capacity || (history.Count>0 && (value.Time-history.Peek().Time).TotalSeconds>s.HistorySeconds+s.IntervalSeconds/2))
             history.Dequeue();
         history.Enqueue(value);
         charts=new Charts(history.ToArray());
@@ -145,7 +249,7 @@ internal sealed class MonitorContext : ApplicationContext
                     $"{value.Time:O} samples={history.Count}\r\n{taskbar}\r\n{summary}\r\n{link.Report}\r\n{error}");
                 using var panelImage=charts.Panel(taskbar,-1);
                 panelImage.Save(Path.Combine(output,"panel.png"),System.Drawing.Imaging.ImageFormat.Png);
-                for(int i=0;i<4;i++)
+                for(int i=0;i<Settings.Current.Columns.Count;i++)
                 {
                     using var detail=charts.Popup(i,taskbar.Dpi);
                     detail.Save(Path.Combine(output,$"detail-{i}.png"),System.Drawing.Imaging.ImageFormat.Png);
@@ -216,7 +320,7 @@ internal sealed class MonitorContext : ApplicationContext
         if(hot<0){popup.Clear();return;}
         using var detail=charts.Popup(hot,taskbar.Dpi);
         int gap=taskbar.Dpi/12;
-        int x=r.Left+Charts.Center(hot)*r.Width/Charts.DesignWidth-detail.Width/2;
+        int x=(int)(r.Left+Charts.Center(hot)*r.Width/Charts.DesignWidth-detail.Width/2);
         x=Math.Clamp(x,taskbar.Bounds.Left+gap,taskbar.Bounds.Right-gap-detail.Width);
         popup.Present(detail,new(x,r.Top-detail.Height-gap));
     }
@@ -234,6 +338,7 @@ internal sealed class MonitorContext : ApplicationContext
         popup.Dispose();
         menu.Dispose();
         timer.Dispose();
+        settingsForm?.Dispose();
         base.ExitThreadCore();
     }
 }

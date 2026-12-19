@@ -9,6 +9,8 @@ CPU · 内存 · GPU · 显存 · 网络 · 磁盘 · 温度，一眼看完，�
 ![Windows 11](https://img.shields.io/badge/Windows%2011-x64-0078D4?logo=windows11&logoColor=white)
 ![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
 ![NVIDIA](https://img.shields.io/badge/GPU-NVIDIA%20NVML-76B900?logo=nvidia&logoColor=white)
+[![build](https://github.com/yogurt7771/QMonitor/actions/workflows/build.yml/badge.svg)](https://github.com/yogurt7771/QMonitor/actions/workflows/build.yml)
+[![release](https://img.shields.io/github/v/release/yogurt7771/QMonitor)](https://github.com/yogurt7771/QMonitor/releases/latest)
 
 <img src="docs/panel.png" alt="QMonitor 任务栏面板" width="640">
 
@@ -20,10 +22,14 @@ CPU · 内存 · GPU · 显存 · 网络 · 磁盘 · 温度，一眼看完，�
 - **五列 11 个读数**：每秒采集一次，每个读数下面都有自己的 30 秒细趋势线。
 - **该注意时才显眼**：占用率和温度超过阈值显示橙底或红底，网络、磁盘速率按大小变绿、橙、红。
 - **悬停看明细**：鼠标停在任意一格上，弹出最近 30 秒的大图和详细数值。
+- **全部可调**：列的顺序和内容、缩放、嵌入或浮动、主题、每个阈值和每种颜色都能在设置窗口里改，改动即时预览。
+- **自动更新**：启动后和每天检查一次 GitHub Releases，有新版本时在托盘提示，一键下载、校验并重启。
 - **权限分离**：主界面以普通权限运行。温度由一个独立的只读助手读取，只通过单向管道把读数发给主界面。
 - 跟随系统深色 / 浅色主题，DPI 感知，只允许运行一个实例。
 
 ## 面板一览
+
+默认布局如下，可在设置里调整：
 
 | 列 | 上 | 下 | 说明 |
 | --- | --- | --- | --- |
@@ -47,7 +53,7 @@ CPU · 内存 · GPU · 显存 · 网络 · 磁盘 · 温度，一眼看完，�
 
 ### 颜色提示
 
-数值按四舍五入后的整数判断。颜色只是提示，曲线颜色不变，也没有提示音或弹窗。
+以下是默认值，都可以在设置里修改。数值按四舍五入后的整数判断。颜色只是提示，曲线颜色不变，也没有提示音或弹窗。
 
 | 指标 | 橙底 | 红底 |
 | --- | --- | --- |
@@ -71,7 +77,23 @@ CPU · 内存 · GPU · 显存 · 网络 · 磁盘 · 温度，一眼看完，�
 - GPU 指标需要 NVIDIA 显卡和驱动（通过 NVML 读取第一张卡）
 - CPU 和主板温度需要目标电脑已安装 [PawnIO](https://pawnio.eu/) 驱动；没有时其他读数照常显示
 
-## 构建
+## 下载
+
+从 [Releases](https://github.com/yogurt7771/QMonitor/releases/latest) 下载 `QMonitor-vX.Y.Z-win-x64.zip` 并解压。压缩包和源码仓库的目录结构相同：
+
+```
+QMonitor-vX.Y.Z-win-x64/
+├─ artifacts/
+│  ├─ app/        主程序 QMonitor.exe
+│  └─ reader/     温度读取器
+├─ Configure-Startup.ps1
+├─ TemperatureShortcut.ps1
+└─ README.md
+```
+
+可以把 `artifacts\app` 复制到任意可写目录使用（例如 `D:\Apps\QMonitor`），下面两个脚本用 `-Directory` 指向它。
+
+## 从源码构建
 
 需要 .NET 10 SDK。在项目根目录运行：
 
@@ -88,7 +110,20 @@ dotnet publish sensors/QMonitor.Sensors.csproj -c Release --no-restore
 
 1. 打开主程序目录里的 `QMonitor.exe`，面板会出现在任务栏空位上。
 2. 悬停任意一格查看 30 秒明细。
-3. 单击托盘图标显示或隐藏面板；右击面板或托盘图标可以查看传感器状态、连接温度助手或退出。
+3. 单击托盘图标显示或隐藏面板；右击面板或托盘图标可以打开设置、检查更新、查看传感器状态、连接温度助手或退出。
+
+### 设置
+
+右击面板或托盘图标，选择「设置…」。改动会立即显示在面板上，点「确定」保存，点「取消」或关闭窗口则恢复原样。
+
+| 页 | 可以调整 |
+| --- | --- |
+| 布局 | 面板列的顺序、增删，每列上下两行各显示哪个指标（也可以只放一行），一键切换「按设备分组」或「按用量 / 占用分组」；内容缩放；自动嵌入任务栏空位或始终浮在任务栏上方；主题跟随系统、浅色或深色 |
+| 提示阈值 | 四项占用率和三项温度的橙底、红底阈值；上传、下载、磁盘读、磁盘写的绿、橙、红三档速率 |
+| 颜色 | 每个指标的曲线颜色，读数文字、标签文字、浮动背景和速率三档颜色（浅色、深色主题各一套），橙底、红底提示的底色与文字 |
+| 常规 | 采样间隔、曲线时长、是否自动检查更新 |
+
+设置保存在 `%APPDATA%\QMonitor\settings.json`。文件缺失或某项无效时使用默认值；删除这个文件即恢复全部默认。
 
 可选：在目标电脑上运行 `.\TemperatureShortcut.ps1` 生成「QMonitor（含温度）」快捷方式。生成的 `.lnk` 可能包含电脑名和绝对路径，不要一起分发。
 
@@ -110,6 +145,12 @@ dotnet publish sensors/QMonitor.Sensors.csproj -c Release --no-restore
 读取器被安装到只有管理员和 SYSTEM 可写的系统目录。之后不论是自启还是手动打开，主界面都能连上温度助手，不会反复弹 UAC。主界面退出后助手自行退出，它不接收任何外部命令。脚本不会改动系统 UAC、驱动或其他软件的启动项，也拒绝覆盖已有同名任务或哈希不一致的读取器。
 
 ### 更新
+
+QMonitor 启动 30 秒后和之后每天检查一次 [GitHub Releases](https://github.com/yogurt7771/QMonitor/releases)（只请求 GitHub 的公开接口，不发送任何本机信息），发现新版本时弹出一次托盘通知，右键菜单显示「更新到 vX.Y.Z…」。确认后，QMonitor 下载发布包，按 GitHub 提供的 SHA-256 校验，替换主程序目录里的文件，然后自动重启；被替换的旧文件在下次启动时清理。也可以随时在右键菜单里点「检查更新」，或在设置里关闭自动检查。
+
+应用内更新只替换主界面，不动受保护的温度读取器和计划任务。主程序目录需要当前用户可写；装在不可写的位置时，更新会失败并提示打开发布页手动下载。
+
+手动更新：
 
 1. 从托盘退出正在运行的实例，并备份原目录。
 2. 用新构建的 `artifacts\app` 替换主程序目录里的文件。
@@ -148,6 +189,14 @@ KB、MB 等速度单位用十进制，内存容量按 1024 进制换算。
 - 打开开始菜单时系统可能暂时不提供按钮坐标。只要任务栏句柄、位置、尺寸和 DPI 都没变，面板会沿用上次确认的空位。
 
 ## 开发
+
+- 推送到 `main` 或提交 PR 时，GitHub Actions 会构建主程序和读取器、运行布局测试，并上传打包好的 zip。
+- 发版：推送 `v1.2.3` 这样的标签，Actions 会用标签版本号构建、打包并创建 GitHub Release（带 `-` 的标签如 `v1.2.3-beta` 标为预发布，不会推送给应用内更新）。本地构建的版本号是 `0.0.0`。
+
+```powershell
+git tag v1.2.3
+git push origin v1.2.3
+```
 
 - 布局测试：`dotnet run --project tests/LayoutTests.csproj`
 - 诊断：`.\artifacts\app\QMonitor.exe --diagnose --sensors` 会在启动后 90 秒内，把传感器值、面板位置、面板和详情图像写入当前目录的 `local\diagnostics`。常规启动不写任何诊断文件。

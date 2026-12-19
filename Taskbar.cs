@@ -70,12 +70,13 @@ internal sealed record Taskbar(nint Handle, Rectangle Bounds, Rectangle Panel, i
             }
         }
         double preferredWidth=Charts.DesignWidth*Charts.PanelZoom;
-        if (start!=null && hasApps && hasTray)
+        if (start!=null && hasApps && hasTray && !Settings.Current.AlwaysFloat)
         {
-            if(Layout.Place(new(bar.Left,bar.Right),occupied,s,preferredWidth) is {} slot)
+            // Same compression limit as the original design: 204 of 303.6 logical pixels.
+            if(Layout.Place(new(bar.Left,bar.Right),occupied,s,preferredWidth,preferredWidth*204/303.6) is {} slot)
                 return new(h,bar,new(slot.Left,bar.Top,slot.Right-slot.Left,bar.Height),dpi,start,false);
         }
-        else if(stable!=null && !occupied.Any(b=>b.Left<stable.Panel.Right && b.Right>stable.Panel.Left))
+        else if(stable!=null && !Settings.Current.AlwaysFloat && !occupied.Any(b=>b.Left<stable.Panel.Right && b.Right>stable.Panel.Left))
             return stable;
 
         // Never guess the start or tray position. Keep every metric accessible above the taskbar.
