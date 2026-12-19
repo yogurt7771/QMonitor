@@ -104,6 +104,8 @@ internal sealed class MonitorContext : ApplicationContext
         try
         {
             await Task.Delay(TimeSpan.FromSeconds(30),stop.Token);
+            // The previous instance may still have held its image when startup cleanup ran.
+            Updater.Cleanup();
             do
             {
                 if(Settings.Current.CheckUpdates) try
